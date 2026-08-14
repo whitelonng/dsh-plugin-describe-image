@@ -40,6 +40,10 @@ This repository holds the plugin subtree **as it lives inside** `deepseek-harnes
 git subtree push --prefix packages/vision dsh-describe-image main   # from the harness checkout
 ```
 
+## Acknowledgments
+
+- [LINUX DO](https://linux.do) — This project is continuously shared and discussed in the LINUX DO community.
+
 ## License
 
 [MIT](LICENSE)
