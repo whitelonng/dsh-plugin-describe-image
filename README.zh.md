@@ -40,6 +40,10 @@ packages/vision/
 git subtree push --prefix packages/vision dsh-describe-image main   # 在 harness 检出中执行
 ```
 
+## 致谢
+
+- [LINUX DO](https://linux.do) — 本项目在 LINUX DO 社区持续分享与讨论。
+
 ## License
 
 [MIT](LICENSE)
