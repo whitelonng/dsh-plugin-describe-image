@@ -2,13 +2,13 @@
 
 [English](README.md) | 中文
 
-面向模型的 `describe_image` 工具：为纯文本模型提供识图能力——把一张图（本地文件路径或 http(s) URL）交给 OpenAI 兼容端点的视觉语言模型描述，返回的文本走普通工具结果路径，图片本身从不进入对话。本包拥有模型侧契约（工具名、JSON schema、参数名、规范值、结果渲染与 `generic`/`read` 调用卡片）以及 HTTP 客户端及其安全策略；没有可替换的 provider 缝——端点、模型与凭据都是本插件自己的配置。
+面向模型的 `describe_image` 工具：为纯文本模型提供识图能力——把一张图（本地文件路径、http(s) URL 或持久附件引用）交给 OpenAI 兼容端点的视觉语言模型描述，返回的文本走普通工具结果路径，图片本身从不进入对话。本包拥有模型侧契约（工具名、JSON schema、参数名、规范值、结果渲染与 `generic`/`read` 调用卡片）以及 HTTP 客户端及其安全策略；没有可替换的 provider 缝——端点、模型与凭据都是本插件自己的配置。
 
 ## 工具
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
-| `describe_image` | `image`（string）、`prompt?`（string） | 加载图片（本地绝对路径，或拒绝重定向的 http(s) 下载），按魔数识别 PNG/JPEG/GIF/WebP，执行 `maxBytes` 上界，然后向配置的视觉模型提问——`prompt`，缺省时用 `defaultPrompt`。返回 `{ text, model, image, mimeType, bytes }`；模型只看到 `text`。 |
+| `describe_image` | `image`（string）、`prompt?`（string） | 加载图片——本地绝对路径、拒绝重定向的 http(s) 下载，或 `[image attachment …]` 注记里的 JSON（经附件服务解析）——按魔数识别 PNG/JPEG/GIF/WebP，执行 `maxBytes` 上界，然后向配置的视觉模型提问——`prompt`，缺省时用 `defaultPrompt`。返回 `{ text, model, image, mimeType, bytes }`；模型只看到 `text`。 |
 
 工具只在装载时注册一次；没有按调用选择模型或端点的参数，模型无法把图片路由到部署配置之外的任何后端。
 
@@ -26,6 +26,8 @@
 | `timeoutMs` | `60000` | 单次视觉请求超时。 |
 
 API key 每次调用解析一次，先匹配者胜：显式 `apiKey` → [凭据缝](../../credentials/README.md)解析 `apiKeyEnv`（它管环境变量、`.env` 与托管存储各层）→ 仅当未组合凭据缝时才看启动环境。完全没有 key 的调用以 `no API key` 错误失败，而不是装载失败——之后存入的 key 无需重启即对下一次调用生效。端点与边界配置错误在装载时即大声失败。
+
+所有字段也可以在 Web GUI 的「设置 → 插件 → 图像理解」卡片中实时修改：卡片写入 `describe-image` 设置段，提交后下一次调用即生效。卡片的 API Key 控件走凭据缝——明文密钥绝不随设置响应传输。
 
 ```yaml
 - id: describe-image

@@ -24,6 +24,12 @@
       "path": "../../credentials/credentials"
     },
     {
+      "path": "../../settings/settings"
+    },
+    {
+      "path": "../../attachment/attachment"
+    },
+    {
       "path": "../../util/launch-environment"
     },
     {

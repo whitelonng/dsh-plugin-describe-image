@@ -11,9 +11,11 @@
 import { readFile, stat } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
+import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView } from '@deepseek-ai/dsh-tools'
 
@@ -56,17 +58,20 @@ export interface Config {
   timeoutMs?: number
 }
 
-/** Schemastery configuration for the describe-image tool. */
+/** Schemastery configuration for the describe-image tool; doubles as the `describe-image` settings-section schema. */
 export const Config: z<Config> = z.object({
-  baseURL: z.string().required(),
-  model: z.string().required(),
-  apiKey: z.string(),
+  baseURL: z.string(),
+  model: z.string(),
+  apiKey: z.string().role('secret'),
   apiKeyEnv: z.string().role('credential-ref').default(DEFAULT_API_KEY_ENV),
   defaultPrompt: z.string().default(DEFAULT_PROMPT),
   maxBytes: z.number().step(1).min(1).default(DEFAULT_MAX_BYTES),
   maxOutputTokens: z.number().step(1).min(1).default(DEFAULT_MAX_OUTPUT_TOKENS),
   timeoutMs: z.number().min(1).default(DEFAULT_TIMEOUT_MS),
 })
+
+/** Settings namespace carrying the endpoint, model, and key reference the Plugins card edits. */
+export const DESCRIBE_IMAGE_SETTINGS_NAMESPACE = settingsNamespace('describe-image')
 
 /** One resolved, validated configuration snapshot; defaults and beyond-schema constraints applied. */
 export interface ResolvedConfig {
@@ -219,18 +224,27 @@ export async function readBoundedText(response: Response, cap: number): Promise<
 }
 
 /**
- * Load one image from a local absolute path or an http(s) URL, enforcing the byte bound before any
- * bytes reach the vision model. Non-http(s) URL schemes are rejected.
+ * Load one image from a local absolute path, an http(s) URL, or a durable attachment reference
+ * (the JSON an `[image attachment …]` note carries), enforcing the byte bound before any bytes
+ * reach the vision model. Non-http(s) URL schemes are rejected.
+ * @param ctx - registrant context; supplies the optional attachment service.
  * @param input - the model-supplied image reference.
  * @param signal - caller cancellation.
  * @param maxBytes - image byte bound.
  * @returns the loaded bytes and sniffed media type.
  */
-export async function loadImage(input: string, signal: AbortSignal, maxBytes: number): Promise<LoadedImage> {
+export async function loadImage(ctx: Context, input: string, signal: AbortSignal, maxBytes: number): Promise<LoadedImage> {
   const trimmed = input.trim()
-  if (trimmed.length === 0) throw new Error('describe-image: image must be a non-empty path or http(s) URL')
+  if (trimmed.length === 0) throw new Error('describe-image: image must be a non-empty path, URL, or attachment reference')
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
-    throw new Error('describe-image: only http(s) URLs and local file paths are supported')
+    throw new Error('describe-image: only http(s) URLs, local file paths, and attachment references are supported')
+  }
+  if (trimmed.startsWith('{')) {
+    const bytes = await readAttachment(ctx, trimmed, signal)
+    if (bytes.length > maxBytes) {
+      throw new Error(`describe-image: image is ${bytes.length} bytes, above the ${maxBytes}-byte bound`)
+    }
+    return toImage(bytes, trimmed.slice(0, 96))
   }
   if (/^https?:\/\//i.test(trimmed)) {
     const response = await fetch(trimmed, { signal, redirect: 'error' })
@@ -251,6 +265,62 @@ export async function loadImage(input: string, signal: AbortSignal, maxBytes: nu
   }
   const bytes = await readFile(trimmed, { signal })
   return toImage(bytes, trimmed)
+}
+
+/** Media types the attachment reference may declare. */
+const ATTACHMENT_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
+/**
+ * Validate a model-supplied attachment reference and read its verified bytes.
+ * @param ctx - registrant context carrying the optional attachment service.
+ * @param raw - the raw JSON the model copied from an `[image attachment …]` note.
+ * @param signal - caller cancellation.
+ * @returns the verified stored bytes.
+ */
+export async function readAttachment(ctx: Context, raw: string, signal: AbortSignal): Promise<Buffer> {
+  const attachments = ctx.get('attachments')
+  if (attachments === undefined) {
+    throw new Error('describe-image: no attachment service is mounted; pass a file path or URL instead')
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error('describe-image: image is not a valid attachment reference; copy the exact JSON from the [image attachment …] note')
+  }
+  const candidate = parsed as {
+    attachmentId?: unknown
+    mediaType?: unknown
+    bytes?: unknown
+    width?: unknown
+    height?: unknown
+    name?: unknown
+  }
+  const { attachmentId, mediaType, bytes, width, height, name } = candidate
+  if (typeof attachmentId !== 'string' || attachmentId.length === 0
+    || typeof mediaType !== 'string' || !ATTACHMENT_MEDIA_TYPES.has(mediaType)
+    || !Number.isSafeInteger(bytes) || (bytes as number) <= 0
+    || !Number.isSafeInteger(width) || (width as number) <= 0
+    || !Number.isSafeInteger(height) || (height as number) <= 0
+    || (name !== undefined && typeof name !== 'string')) {
+    throw new Error('describe-image: image is not a valid attachment reference; copy the exact JSON from the [image attachment …] note')
+  }
+  try {
+    const stored = await attachments.readImage({
+      attachmentId: attachmentId as ImageAttachmentRef['attachmentId'],
+      mediaType: mediaType as ImageAttachmentRef['mediaType'],
+      bytes: bytes as number,
+      width: width as number,
+      height: height as number,
+      ...name === undefined ? {} : { name },
+    }, signal)
+    return Buffer.from(stored.data)
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === 'ATTACHMENT_NOT_FOUND') {
+      throw new Error(`describe-image: attachment ${JSON.stringify(attachmentId)} is no longer available`)
+    }
+    throw error
+  }
 }
 
 /** Sniff the media type and reject empty or unsupported inputs. */
@@ -340,26 +410,40 @@ export function describeImageCallView(args: DescribeImageArgs): GenericCallView 
 
 /**
  * Register the `describe_image` tool on `ctx.tools`. The image never enters the conversation: the
- * tool returns only the vision model's text answer.
+ * tool returns only the vision model's text answer. The `describe-image` settings section layers
+ * over the composition entry and is re-resolved per call, so the Plugins card's changes reach the
+ * very next invocation; the composition entry is still validated at load and fails loud.
  * @param ctx - registrant context carrying the tool registry.
  * @param config - deployment configuration, validated at load.
  */
 export function apply(ctx: Context, config: Config): void {
-  const spec = resolveConfig(config)
+  resolveConfig(config)
+  let current: () => Config = () => config
+  installSettingsSection(ctx, DESCRIBE_IMAGE_SETTINGS_NAMESPACE, Config, config, {
+    setSource: (source) => {
+      current = source
+    },
+    onChange: () => {},
+    validate: (value) => {
+      resolveConfig(value)
+    },
+  })
+  const spec = (): ResolvedConfig => resolveConfig(current())
   ctx.tools.register(defineTool({
     name: 'describe_image',
     description: DESCRIPTION_HEAD
-      + `The image must be one of PNG, JPEG, GIF, or WebP and no larger than ${spec.maxBytes} bytes.`
-      + ' The image itself is not shown to you — only the returned text is.',
+      + 'The image may be a local path, an http(s) URL, or the JSON of an `[image attachment …]` note '
+      + 'from the conversation (copy it verbatim). The image must be one of PNG, JPEG, GIF, or WebP. '
+      + 'The image itself is not shown to you — only the returned text is.',
     parameters: {
       image: {
         type: 'string',
         required: true,
-        description: 'Absolute path to a local image file, or an http(s) URL of the image to inspect.',
+        description: 'Absolute path to a local image file, an http(s) URL of the image, or the exact JSON from an [image attachment …] note.',
       },
       prompt: {
         type: 'string',
-        description: `Optional specific question or instruction about the image; defaults to: "${spec.defaultPrompt}"`,
+        description: 'Optional specific question or instruction about the image; defaults to a concise factual description.',
       },
     },
     output: {
@@ -377,10 +461,11 @@ export function apply(ctx: Context, config: Config): void {
       render: (_args, value) => [{ type: 'text', text: value.text }],
     },
     async execute(args, exec) {
-      const apiKey = await resolveApiKey(ctx, spec)
-      const image = await loadImage(args.image, exec.signal, spec.maxBytes)
-      const text = await callVision(spec, apiKey, args.prompt ?? spec.defaultPrompt, image, exec.signal)
-      return { text, model: spec.model, image: args.image, mimeType: image.mimeType, bytes: image.bytes.length }
+      const active = spec()
+      const apiKey = await resolveApiKey(ctx, active)
+      const image = await loadImage(ctx, args.image, exec.signal, active.maxBytes)
+      const text = await callVision(active, apiKey, args.prompt ?? active.defaultPrompt, image, exec.signal)
+      return { text, model: active.model, image: args.image, mimeType: image.mimeType, bytes: image.bytes.length }
     },
     presentCall: describeImageCallView,
   }))

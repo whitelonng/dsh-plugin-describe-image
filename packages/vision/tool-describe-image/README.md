@@ -2,13 +2,13 @@
 
 English | [中文](README.zh.md)
 
-The model-facing `describe_image` tool: gives a text-only model image understanding by asking a vision-language model at an OpenAI-compatible endpoint to describe one image. The image — a local file path or an http(s) URL — never enters the conversation: the tool returns only the vision model's text answer, which flows through the ordinary tool-result path. This package owns the model-facing contract (tool name, JSON schemas, argument names, canonical value, result rendering, and the `generic`/`read` call card) plus the HTTP client and its security policy; there is no replaceable provider seam — the endpoint, model, and credential are this plugin's own config.
+The model-facing `describe_image` tool: gives a text-only model image understanding by asking a vision-language model at an OpenAI-compatible endpoint to describe one image. The image — a local file path, an http(s) URL, or a durable attachment reference — never enters the conversation: the tool returns only the vision model's text answer, which flows through the ordinary tool-result path. This package owns the model-facing contract (tool name, JSON schemas, argument names, canonical value, result rendering, and the `generic`/`read` call card) plus the HTTP client and its security policy; there is no replaceable provider seam — the endpoint, model, and credential are this plugin's own config.
 
 ## Tool
 
 | Tool | Args | Behavior |
 |---|---|---|
-| `describe_image` | `image` (string), `prompt?` (string) | Loads the image (local absolute path, or http(s) URL fetched with redirects refused), sniffs PNG/JPEG/GIF/WebP by magic bytes, enforces the `maxBytes` bound, and asks the configured vision model for a description — the `prompt`, or `defaultPrompt` when omitted. Returns `{ text, model, image, mimeType, bytes }`; the model sees only `text`. |
+| `describe_image` | `image` (string), `prompt?` (string) | Loads the image — a local absolute path, an http(s) URL fetched with redirects refused, or the JSON of an `[image attachment …]` note, resolved through the attachment service — sniffs PNG/JPEG/GIF/WebP by magic bytes, enforces the `maxBytes` bound, and asks the configured vision model for a description — the `prompt`, or `defaultPrompt` when omitted. Returns `{ text, model, image, mimeType, bytes }`; the model sees only `text`. |
 
 The tool is registered once at load; there is no per-call model or endpoint argument, so the model cannot route an image to a different backend than the deployment configured.
 
@@ -26,6 +26,8 @@ The tool is registered once at load; there is no per-call model or endpoint argu
 | `timeoutMs` | `60000` | Per-call vision request timeout. |
 
 The API key resolves per call, first matching source wins: an explicit `apiKey`, then the [credential seam](../../credentials/README.md) resolving `apiKeyEnv` (which owns environment, `.env`, and managed-store layers), then — only when the seam is not composed — the launch environment. A call without any key fails with a `no API key` error, never at plugin load, so a key stored later reaches the next call without a restart. Misconfigured endpoints and bounds fail loud at load.
+
+Every field is also editable live from the Web GUI's Settings → Plugins → "Image understanding" card, which writes the `describe-image` settings section; committed changes reach the very next call. The card's API key control addresses the credentials seam — the literal never rides a settings response.
 
 ```yaml
 - id: describe-image

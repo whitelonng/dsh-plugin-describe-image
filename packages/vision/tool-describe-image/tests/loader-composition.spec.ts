@@ -128,7 +128,7 @@ describe('describe-image real Loader composition through cordis.yml', () => {
   }, 30_000)
 
   it.each([
-    { label: 'is omitted', configLines: ['    model: vision-1'], failure: '$.baseURL missing required value' },
+    { label: 'is omitted', configLines: ['    model: vision-1'], failure: 'describe-image: baseURL must be an absolute http(s) URL' },
     { label: 'is not http(s)', configLines: ['    baseURL: ftp://api.example.com', '    model: vision-1'], failure: 'baseURL must be an absolute http(s) URL' },
     { label: 'is empty', configLines: ['    baseURL: https://api.example.com', '    model: ""'], failure: 'model must be a non-empty model id' },
   ])('fails loading when baseURL/model $label', async ({ configLines, failure }) => {

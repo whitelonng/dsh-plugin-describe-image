@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { CallId } from '@deepseek-ai/dsh-llm'
+import { AttachmentError, AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import type { ImageAttachmentLimits, ImageAttachmentRef, SaveImageAttachment, StoredImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import type { CredentialInfo, CredentialRef, ResolvedCredential } from '@deepseek-ai/dsh-credentials'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -11,6 +13,47 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 
 import * as tool from '../src/index.ts'
 import { chatReply, jsonReply, PNG_BYTES, rawReply, sentContent, startMockServer } from './mock-server.ts'
+
+/** In-memory attachment store so the attachment-reference input path is observable. */
+class FakeAttachments extends AttachmentStore {
+  readonly stored = new Map<string, Buffer | 'boom'>()
+
+  get imageLimits(): ImageAttachmentLimits {
+    return {
+      maxImageBytes: 10_000_000,
+      maxImagesPerMessage: 5,
+      maxMessageImageBytes: 20_000_000,
+      maxImagePixels: 10_000_000,
+      mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+    }
+  }
+
+  validateImage(_input: SaveImageAttachment): Promise<void> {
+    return Promise.resolve()
+  }
+
+  saveImage(input: SaveImageAttachment): Promise<ImageAttachmentRef> {
+    const id = `sha256:${'c'.repeat(64)}`
+    this.stored.set(id, Buffer.from(input.data))
+    return Promise.resolve({
+      attachmentId: id as unknown as ImageAttachmentRef['attachmentId'],
+      mediaType: input.mediaType,
+      bytes: input.data.byteLength,
+      width: 1,
+      height: 1,
+    })
+  }
+
+  readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment> {
+    signal?.throwIfAborted()
+    const data = this.stored.get(String(ref.attachmentId))
+    if (data === undefined) {
+      return Promise.reject(new AttachmentError('Attachment object is missing.', 'ATTACHMENT_NOT_FOUND'))
+    }
+    if (data === 'boom') return Promise.reject(new Error('integrity failure'))
+    return Promise.resolve({ ref, data })
+  }
+}
 
 /** In-memory credential provider so key resolution through the seam is observable. */
 class FakeCredentials extends CredentialProvider {
@@ -49,10 +92,11 @@ const BASE_CONFIG = { baseURL: 'http://127.0.0.1:9/v1/', model: 'vision-1' }
 /** Mount the real plugin body with the given overrides; `noInlineKey` starts without the default inline key. */
 async function setup(
   over: Partial<tool.Config> = {},
-  options: { seed?: Record<string, string>; noInlineKey?: boolean } = {},
+  options: { seed?: Record<string, string>; noInlineKey?: boolean; attachments?: boolean } = {},
 ): Promise<Context> {
   const ctx = new Context()
   if (options.seed !== undefined) await ctx.plugin(FakeCredentials, options.seed)
+  if (options.attachments === true) await ctx.plugin(FakeAttachments)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(tool, {
@@ -331,6 +375,113 @@ describe('input bounds', () => {
     const result = await callDescribe(ctx, { image: `${server.url}/missing.png` })
     expect(result.isError).toBe(true)
     expect(errorText(result)).toContain('image fetch returned HTTP 404')
+  })
+})
+
+describe('attachment references', () => {
+  const ref = JSON.stringify({
+    attachmentId: `sha256:${'c'.repeat(64)}`,
+    mediaType: 'image/png',
+    bytes: PNG_BYTES.length,
+    width: 1,
+    height: 1,
+  })
+
+  async function seedAttachment(bytes: Buffer): Promise<Context> {
+    const server = await startMockServer((_request, res) => { jsonReply(res, 200, chatReply('From attachment.')) })
+    cleanup.push(server.close)
+    const ctx = await setup({ baseURL: server.url }, { attachments: true })
+    const attachments = ctx.get('attachments') as FakeAttachments
+    attachments.stored.set(`sha256:${'c'.repeat(64)}`, bytes)
+    return ctx
+  }
+
+  it('describes a stored attachment addressed by its note JSON', async () => {
+    const server = await startMockServer((_request, res) => { jsonReply(res, 200, chatReply('From attachment.')) })
+    cleanup.push(server.close)
+    const ctx = await setup({ baseURL: server.url }, { attachments: true })
+    const attachments = ctx.get('attachments') as FakeAttachments
+    attachments.stored.set(`sha256:${'c'.repeat(64)}`, PNG_BYTES)
+
+    const result = await callDescribe(ctx, { image: ref })
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected describe_image success')
+    expect(result.value).toMatchObject({ text: 'From attachment.', mimeType: 'image/png', bytes: PNG_BYTES.length })
+    const [textPart, imagePart] = sentContent(server.request(0)) as Array<{ type?: string; text?: string; image_url?: { url?: string } }>
+    expect(textPart).toEqual({ type: 'text', text: tool.DEFAULT_PROMPT })
+    expect(imagePart?.image_url?.url).toMatch(/^data:image\/png;base64,/)
+  })
+
+  it('rejects an attachment reference without a mounted attachment service', async () => {
+    const ctx = await setup()
+    const result = await callDescribe(ctx, { image: ref })
+    expect(result.isError).toBe(true)
+    expect(errorText(result)).toContain('no attachment service is mounted')
+  })
+
+  it('accepts a reference carrying a display name', async () => {
+    const ctx = await seedAttachment(PNG_BYTES)
+    const named = JSON.stringify({
+      attachmentId: `sha256:${'c'.repeat(64)}`,
+      mediaType: 'image/png',
+      bytes: PNG_BYTES.length,
+      width: 1,
+      height: 1,
+      name: 'screenshot.png',
+    })
+    const result = await callDescribe(ctx, { image: named })
+    expect(result.isError).toBe(false)
+  })
+
+  it('rejects malformed and misshaped references with the copy-verbatim guidance', async () => {
+    const ctx = await setup({}, { attachments: true })
+    for (const image of [
+      '{not json',
+      '{}',
+      JSON.stringify({ attachmentId: 'x', mediaType: 'image/png', bytes: 1, width: 1, height: 'tall' }),
+      JSON.stringify({ attachmentId: 'sha256:abc', mediaType: 'video/mp4', bytes: 1, width: 1, height: 1 }),
+      JSON.stringify({ attachmentId: 'sha256:abc', mediaType: 'image/png', bytes: 0, width: 1, height: 1 }),
+      JSON.stringify({ attachmentId: 'sha256:abc', mediaType: 'image/png', bytes: 1, width: -1, height: 1 }),
+      JSON.stringify({ attachmentId: 'sha256:abc', mediaType: 'image/png', bytes: 1, width: 1, height: 1, name: 42 }),
+    ]) {
+      const result = await callDescribe(ctx, { image })
+      expect(result.isError, `expected rejection for ${image}`).toBe(true)
+      expect(errorText(result)).toContain('copy the exact JSON from the [image attachment …] note')
+    }
+  })
+
+  it('reports a missing stored attachment distinctly', async () => {
+    const ctx = await setup({}, { attachments: true })
+    const result = await callDescribe(ctx, { image: ref })
+    expect(result.isError).toBe(true)
+    expect(errorText(result)).toContain('is no longer available')
+  })
+
+  it('rethrows a storage failure that is not a missing attachment', async () => {
+    const ctx = await setup({}, { attachments: true })
+    const attachments = ctx.get('attachments') as FakeAttachments
+    attachments.stored.set(`sha256:${'c'.repeat(64)}`, 'boom')
+
+    const result = await callDescribe(ctx, { image: ref })
+    expect(result.isError).toBe(true)
+    expect(errorText(result)).toContain('integrity failure')
+  })
+
+  it('enforces the byte bound and the sniff gate on stored bytes', async () => {
+    const ctx = await setup({ maxBytes: 100 }, { attachments: true })
+    const attachments = ctx.get('attachments') as FakeAttachments
+    attachments.stored.set(`sha256:${'c'.repeat(64)}`, Buffer.alloc(200, 0x89))
+
+    const result = await callDescribe(ctx, { image: ref })
+    expect(result.isError).toBe(true)
+    expect(errorText(result)).toContain('above the 100-byte bound')
+  })
+
+  it('rejects stored bytes that are not an accepted image type', async () => {
+    const ctx = await seedAttachment(Buffer.from('not an image at all'))
+    const result = await callDescribe(ctx, { image: ref })
+    expect(result.isError).toBe(true)
+    expect(errorText(result)).toContain('unsupported image type')
   })
 })
 

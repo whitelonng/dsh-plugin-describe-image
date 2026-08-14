@@ -1,6 +1,10 @@
 # INTEGRATION.md
 
-How to install `@deepseek-ai/dsh-tool-describe-image` into a [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) checkout. The plugin is a workspace package: it builds, type-checks, and tests inside the harness tree. This repo mirrors the subtree `packages/vision/` — after installing, the two should stay identical.
+How to install `@deepseek-ai/dsh-tool-describe-image` into a [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) checkout. The plugin is a workspace package: it builds, type-checks, and tests inside the harness tree.
+
+When sending images to a **text-only** model: the harness serializes each image into a copyable
+`[image attachment {json}]` note; the model passes that JSON verbatim as `describe_image`'s
+`image` argument and the tool resolves it through the attachment service. This repo mirrors the subtree `packages/vision/` — after installing, the two should stay identical.
 
 ## 1. Copy the subtree into the harness
 
