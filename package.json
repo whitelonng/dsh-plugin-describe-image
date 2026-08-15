@@ -1,0 +1,45 @@
+{
+  "name": "@deepseek-ai/dsh-tool-describe-image",
+  "description": "Model-facing describe_image tool: asks a vision-language model at an OpenAI-compatible endpoint to describe an image file or URL",
+  "version": "0.1.0-rc.5",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/whitelonng/dsh-plugin-describe-image.git"
+  },
+  "type": "module",
+  "main": "packages/vision/tool-describe-image/lib/index.js",
+  "types": "packages/vision/tool-describe-image/lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./packages/vision/tool-describe-image/lib/types/index.d.ts",
+      "default": "./packages/vision/tool-describe-image/lib/index.js"
+    },
+    "./invariant": {
+      "types": "./packages/vision/tool-describe-image/lib/types/invariant.d.ts",
+      "default": "./packages/vision/tool-describe-image/lib/invariant.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.18.1"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.0",
+    "@deepseek-ai/dsh-credentials": "*",
+    "@deepseek-ai/dsh-invariants": "*",
+    "@deepseek-ai/dsh-launch-environment": "*",
+    "@deepseek-ai/dsh-settings": "*",
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/dsh-attachment": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": { "optional": true },
+    "@deepseek-ai/dsh-credentials": { "optional": true },
+    "@deepseek-ai/dsh-invariants": { "optional": true },
+    "@deepseek-ai/dsh-launch-environment": { "optional": true },
+    "@deepseek-ai/dsh-settings": { "optional": true },
+    "@deepseek-ai/dsh-tools": { "optional": true },
+    "@deepseek-ai/dsh-attachment": { "optional": true }
+  }
+}
