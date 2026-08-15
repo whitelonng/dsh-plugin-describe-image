@@ -2,9 +2,9 @@
 
 English | [中文](README.zh.md)
 
-A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin: the model-facing `describe_image` tool, which gives a **text-only model** (DeepSeek V4 and friends) image understanding.
+**DeepSeek Harness 图片理解插件** — a vision-language `describe_image` tool that gives a **text-only model** (DeepSeek V4 and friends) the ability to understand images.
 
-The tool loads one image — a local file path, an http(s) URL, or a durable attachment reference — and asks a vision-language model at an **OpenAI-compatible endpoint** (Qwen-VL, GLM-4V, GPT-4o, a local Ollama endpoint…) to describe it. Only the returned **text** crosses into the conversation; the image itself never enters the session log.
+A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin: the model-facing `describe_image` tool. It loads one image — a local file path, an http(s) URL, or a durable attachment reference — and asks a **vision-language model (VLM)** at an **OpenAI-compatible endpoint** (Qwen-VL, GLM-4V, GPT-4o, or a local Ollama endpoint) to describe it. Only the returned **text** crosses into the conversation; the image itself never enters the session log. Keywords: DeepSeek Harness plugin, describe_image tool, image understanding, image description, multimodal, vision-language model, VLM, text-only model, Qwen-VL, GLM-4V, GPT-4o, Ollama.
 
 ## Install
 
@@ -33,6 +33,26 @@ The desktop app's plugin list accepts the same spec in its install box (`github:
     model: qwen-vl-max
     apiKey: !!js process.env.VISION_API_KEY
 ```
+
+## FAQ
+
+**What does this plugin do?**
+It adds the `describe_image` tool to DeepSeek Harness: the agent (or user) hands the tool an image, the tool asks a configured vision-language model to describe it, and only the description text goes back into the conversation.
+
+**Which vision models work?**
+Any OpenAI-compatible vision endpoint: Qwen-VL (`https://dashscope.aliyuncs.com/compatible-mode/v1`), GLM-4V, GPT-4o, or a local Ollama endpoint. Set `baseURL` and `model` in Settings → Plugins → "Image understanding".
+
+**Does the image itself enter the conversation or the session log?**
+No. The image is loaded, checked, and sent only to the vision endpoint; the session log and the model see only the returned description text.
+
+**How do I install it?**
+Run `dsh plugin --profile web add github:whitelonng/dsh-plugin-describe-image`, or paste the same spec into the desktop app's plugin install box. Restart the application afterwards.
+
+**How is the API key configured?**
+Three layers, in order: an inline `apiKey` in config, the credential seam (`apiKeyEnv`, default `VISION_API_KEY`), then the launch environment. The key is never written into logs.
+
+**Is it safe against malicious input?**
+Redirects are refused, media type is gated by magic bytes, sizes and output tokens are bounded, and error excerpts are truncated — a hostile image or endpoint cannot exfiltrate secrets.
 
 ## Repository layout
 
