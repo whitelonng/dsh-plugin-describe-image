@@ -6,6 +6,14 @@
 
 工具加载一张图片——本地文件路径、http(s) URL 或持久附件引用——并请求 **OpenAI 兼容端点**上的视觉语言模型（Qwen-VL、GLM-4V、GPT-4o、本地 Ollama 端点……）描述它。只有返回的**文本**跨入对话，图片本身从不进入会话日志。
 
+## 安装
+
+```sh
+dsh plugin --profile web add github:whitelonng/dsh-plugin-describe-image
+```
+
+桌面应用的插件列表安装框可直接粘贴同一条 spec（`github:whitelonng/dsh-plugin-describe-image`），插件在应用重启后加载。
+
 ## 特性
 
 - **三种输入形式**：本地路径、http(s) URL，或 `[image attachment …]` 注记里的 JSON（经 harness 附件服务解析——把注记原样复制进 `image` 即可）。

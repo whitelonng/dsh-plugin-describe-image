@@ -4,6 +4,14 @@ English | [中文](README.zh.md)
 
 The model-facing `describe_image` tool: gives a text-only model image understanding by asking a vision-language model at an OpenAI-compatible endpoint to describe one image. The image — a local file path, an http(s) URL, or a durable attachment reference — never enters the conversation: the tool returns only the vision model's text answer, which flows through the ordinary tool-result path. This package owns the model-facing contract (tool name, JSON schemas, argument names, canonical value, result rendering, and the `generic`/`read` call card) plus the HTTP client and its security policy; there is no replaceable provider seam — the endpoint, model, and credential are this plugin's own config.
 
+## Install
+
+```sh
+dsh plugin --profile web add github:whitelonng/dsh-plugin-describe-image
+```
+
+The desktop app's plugin list accepts the same spec in its install box; the plugin loads after an application restart.
+
 ## Tool
 
 | Tool | Args | Behavior |

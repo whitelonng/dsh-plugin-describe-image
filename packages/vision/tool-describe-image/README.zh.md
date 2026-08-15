@@ -4,6 +4,14 @@
 
 面向模型的 `describe_image` 工具：为纯文本模型提供识图能力——把一张图（本地文件路径、http(s) URL 或持久附件引用）交给 OpenAI 兼容端点的视觉语言模型描述，返回的文本走普通工具结果路径，图片本身从不进入对话。本包拥有模型侧契约（工具名、JSON schema、参数名、规范值、结果渲染与 `generic`/`read` 调用卡片）以及 HTTP 客户端及其安全策略；没有可替换的 provider 缝——端点、模型与凭据都是本插件自己的配置。
 
+## 安装
+
+```sh
+dsh plugin --profile web add github:whitelonng/dsh-plugin-describe-image
+```
+
+桌面应用的插件列表安装框可直接粘贴同一条 spec，插件在应用重启后加载。
+
 ## 工具
 
 | 工具 | 参数 | 行为 |
