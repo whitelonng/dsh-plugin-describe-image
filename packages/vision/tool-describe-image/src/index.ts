@@ -247,7 +247,9 @@ export async function loadImage(ctx: Context, input: string, signal: AbortSignal
     return toImage(bytes, trimmed.slice(0, 96))
   }
   if (/^https?:\/\//i.test(trimmed)) {
-    const response = await fetch(trimmed, { signal, redirect: 'error' })
+    // Follow redirects: common image hosts (picsum.photos, imgur, …) answer
+    // with a 302 to their CDN. Only http(s) targets are followed by fetch.
+    const response = await fetch(trimmed, { signal, redirect: 'follow' })
     if (!response.ok) {
       throw new Error(`describe-image: image fetch returned HTTP ${response.status}`)
     }
@@ -323,14 +325,49 @@ export async function readAttachment(ctx: Context, raw: string, signal: AbortSig
   }
 }
 
+/** Minimal shape of the sharp instance surface this file uses. */
+type SharpLike = (input: Buffer, options?: { limitInputPixels?: boolean }) => {
+  metadata(): Promise<{ width?: number; height?: number }>
+  resize(width: number, height: number, options: { fit: string; withoutEnlargement: boolean }): {
+    toBuffer(): Promise<Buffer>
+  }
+}
+
+/**
+ * Downscale an image whose larger side exceeds the vision endpoint's input
+ * limit (ModelScope API-Inference rejects inputs above 2048x2048), using sharp
+ * when it is resolvable. Returns the original bytes unchanged when sharp is
+ * unavailable or the image is already within the limit, so a deployment
+ * without sharp keeps the previous behavior.
+ */
+const VISION_MAX_SIDE = 2048
+
+async function fitImageWithinVisionLimit(bytes: Buffer, source: string): Promise<Buffer> {
+  let sharpModule: SharpLike | undefined
+  try {
+    sharpModule = (await import('sharp')).default as SharpLike
+  } catch {
+    return bytes
+  }
+  try {
+    const meta = await sharpModule(bytes, { limitInputPixels: false }).metadata()
+    if (!meta.width || !meta.height || (meta.width <= VISION_MAX_SIDE && meta.height <= VISION_MAX_SIDE)) return bytes
+    return await sharpModule(bytes, { limitInputPixels: false })
+      .resize(VISION_MAX_SIDE, VISION_MAX_SIDE, { fit: 'inside', withoutEnlargement: true })
+      .toBuffer()
+  } catch {
+    return bytes
+  }
+}
+
 /** Sniff the media type and reject empty or unsupported inputs. */
-function toImage(bytes: Buffer, source: string): LoadedImage {
+async function toImage(bytes: Buffer, source: string): Promise<LoadedImage> {
   if (bytes.length === 0) throw new Error(`describe-image: image is empty: ${source}`)
   const mimeType = sniffMimeType(bytes)
   if (mimeType === undefined) {
     throw new Error(`describe-image: unsupported image type (expected PNG, JPEG, GIF, or WebP): ${source}`)
   }
-  return { bytes, mimeType }
+  return { bytes: await fitImageWithinVisionLimit(bytes, source), mimeType }
 }
 
 /** Extract the single text answer from an OpenAI-compatible chat-completions payload. */
